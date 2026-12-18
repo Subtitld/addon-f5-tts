@@ -6,6 +6,19 @@ name: Release
 # F5-TTS pulls a heavy dep stack (torch, torchaudio, vocos, librosa,
 # x_transformers, ema_pytorch, torchdiffeq, descript-audio-codec) so we
 # allow 90-min timeouts to be safe on the slow Windows runner.
+#
+# No Haiku job: on Haiku the add-on is f5_tts_haiku/ (F5-TTS through
+# audio.cpp), whose zip carries audio.cpp's library, built on Haiku with
+# tools/patches/ and tools/patches/haiku/, which a GitHub runner cannot do.
+# The Haiku zip is built and tested on the Haiku build VM and attached to the
+# release this workflow made, by hand:
+#
+#     python3.14 tools/build_native.py
+#     python3.14 tools/build_haiku.py --wheels wheels/
+#     sha256sum f5-tts-X.Y.Z-haiku-x86_64.zip > f5-tts-X.Y.Z-haiku-x86_64.zip.sha256
+#     gh release upload vX.Y.Z f5-tts-X.Y.Z-haiku-x86_64.zip{,.sha256}
+#
+# The catalog's 6-hourly rebuild then picks it up.
 
 on:
   push:

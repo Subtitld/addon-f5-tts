@@ -8,3 +8,10 @@ __pycache__/
 venv/
 .DS_Store
 .build/
+.pytest_cache/
+*.zip
+*.zip.sha256
+
+# Haiku archive staging
+release-staging-haiku/
+wheels/
