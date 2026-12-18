@@ -27,7 +27,7 @@ pip install torch --extra-index-url https://download.pytorch.org/whl/cpu
 pip install f5-tts
 pyinstaller f5-tts-addon.spec --distpath dist/
 cd dist/f5-tts-addon
-zip -r ../f5-tts-26.11.1-linux-x86_64.zip . ../../manifest.json ../../LICENSE ../../README.md
+zip -r ../f5-tts-26.12.1-linux-x86_64.zip . ../../manifest.json ../../LICENSE ../../README.md
 ```
 
 `ffmpeg` is required at runtime for arbitrary reference audio decoding.
@@ -46,6 +46,42 @@ If the reference clip's transcript is provided in `voice_ref_text` (or
 in the addon config), F5-TTS uses it directly. If left empty, F5-TTS
 auto-transcribes via Whisper — slower on the first call (Whisper
 download), cached afterwards.
+
+## On Haiku
+
+Haiku has no PyTorch, so there the add-on is a different build of the same
+add-on: `f5_tts_haiku/`, which runs F5-TTS through
+[audio.cpp](https://github.com/HiDream-ai/audio.cpp) 0.9.5 on the CPU, on
+HaikuPorts' `python3.14` and `numpy_python3.14`. Same voice id (`f5-clone`),
+same parameters, same languages, with these differences:
+
+- **The reference's transcript is required.** The other platforms write it
+  with Whisper when `voice_ref_text` is empty; the Haiku build cannot, and
+  refuses the line with `bad_params` saying so.
+- **The reference may last at most 5.1 seconds** once its silent ends are
+  cut off (longer ones are refused with `bad_params`): one pass of the model
+  holds the reference and the line, 960 mel frames in all. A long line is
+  spoken in several passes, a sentence or clause each, one after the other,
+  which is also where a cancel takes effect.
+- **Chinese** is read as upstream reads it (pinyin by jieba and pypinyin,
+  both pure Python and in the archive); English and Chinese were both
+  checked by transcribing the output back.
+- **Slow**: about 30 seconds a second of speech with the default 32 steps on
+  8 threads of a desktop CPU; `F5_TTS_NUM_INFERENCE_STEPS` (16 or 8) halves or
+  quarters that, the voice a little rougher. About 1.5 GB of memory at peak.
+
+The weights are F5-TTS v1 Base as upstream publishes them (1.35 GB
+safetensors) and the Vocos vocoder (54 MB), downloaded on first use into
+Subtitld's model folder, resumably and checked against their sha256 sums.
+audio.cpp is built by `tools/build_native.py`, with the patches in
+`tools/patches/` (ours, all platforms: F5's DiT graph runs from a backend
+arena on the CPU, which takes about 1.5 GB instead of some 8 GB) and
+`tools/patches/haiku/`. On the Haiku build VM:
+
+```sh
+python3.14 tools/build_native.py
+python3.14 tools/build_haiku.py --wheels wheels/   # wheels/: `pip wheel --no-deps -r haiku/requirements.txt -w wheels/`, made elsewhere
+```
 
 ## License
 

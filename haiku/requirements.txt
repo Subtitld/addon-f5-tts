@@ -1,0 +1,5 @@
+# Pure-Python packages the Haiku archive carries in bin/lib/ (tools/build_haiku.py):
+# what upstream F5-TTS turns Chinese into pinyin with (f5_tts_haiku/text.py).
+# jieba is published as a source archive only: `pip wheel` makes its wheel.
+jieba==0.42.1
+pypinyin==0.55.0

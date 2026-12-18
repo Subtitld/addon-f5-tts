@@ -1,0 +1,142 @@
+f5_tts: run the batched-CFG DiT graph from a backend arena on the CPU too
+
+On the CPU, f5_dit_forward_cfg built its graph in a context that allocates
+every tensor inline (no_alloc = false), so no intermediate's memory was ever
+reused: ~8 MiB per mel frame of the pass, pre-sized at 9 MiB a frame and
+hard-capped at 12 GiB, which is why the CPU budget was clamped to 960 frames
+(~8 GiB). F5-TTS v1 Base at a 512-frame budget went past 5.4 GB.
+
+The CUDA path already builds the graph with no_alloc, binds the staged
+constants to private buffers and lets a gallocr arena place the rest. This
+takes that path on every backend: the arena reuses memory once a tensor is
+consumed, the graph is computed by the backend (so on a GGML_BACKEND_DL
+build there is no ggml_graph_compute_with_ctx to find with
+dl_iterate_phdr, which exists only on Linux), and the inputs and outputs go
+through ggml_backend_tensor_set/get. The CPU frame budget is no longer
+clamped to 960: it is whatever f5_tts.frame_budget says, and 960 when unset.
+
+Subtitld's F5-TTS add-on, Haiku build: measured on Linux, see its README.
+
+diff --git a/src/community_models/f5_tts/runtime.cpp b/src/community_models/f5_tts/runtime.cpp
+index 9557a70..cae67b4 100644
+--- a/src/community_models/f5_tts/runtime.cpp
++++ b/src/community_models/f5_tts/runtime.cpp
+@@ -314,6 +314,13 @@ std::pair<std::vector<float>, std::vector<float>> f5_dit_forward_cfg(
+     const int MEL = arch.mel_dim;
+     const int NT = static_cast<int>(text_in.size());
+     const bool is_cuda = model.backend_type == core::BackendType::Cuda;
++    // The graph runs from a backend arena on every backend: the gallocr
++    // reuses each intermediate's memory once it is consumed. The CPU used to
++    // allocate every tensor of the graph inline in its context (no reuse):
++    // ~8 MiB per mel frame, so 960 frames needed ~8 GiB and 1024 could not
++    // be built at all. The arena needs a fraction of that, and the backend
++    // computes it, so there is no ggml_graph_compute_with_ctx to look up.
++    constexpr bool kArena = true;
+ 
+     static auto * default_cache = new std::map<std::tuple<const LoadedModel *, int, int>, std::unique_ptr<CfgGraph>>();
+     auto * cache = dev.state ? &dev.state->cfg_graphs : default_cache;
+@@ -325,10 +332,14 @@ std::pair<std::vector<float>, std::vector<float>> f5_dit_forward_cfg(
+         // objects at ~8 MiB per mel frame (9664 MiB at 1216 frames, 12302 MiB at 1856),
+         // so 9 MiB/frame carries ~12% headroom over the measured need; at 8 MiB/frame the
+         // pool was exactly full and a longer pass died on GGML_ASSERT(obj_new).
+-        const size_t ctx_bytes = std::min<size_t>(
+-            std::max<size_t>(1536ULL << 20, static_cast<size_t>(N) * (9ULL << 20)),
+-            12288ULL << 20);
+-        gnew->ctx = ggml_init({ctx_bytes, nullptr, is_cuda});
++        // With the arena (kArena) the context holds only the tensors' and the
++        // graph's metadata.
++        const size_t ctx_bytes = kArena
++            ? ggml_tensor_overhead() * 262144 + ggml_graph_overhead_custom(262144, false)
++            : std::min<size_t>(
++                  std::max<size_t>(1536ULL << 20, static_cast<size_t>(N) * (9ULL << 20)),
++                  12288ULL << 20);
++        gnew->ctx = ggml_init({ctx_bytes, nullptr, kArena});
+         ggml_context * ctx = gnew->ctx;
+         // ---- module-composed batched-CFG graph (B=2) ----
+         // Leaves: x/cond [2, N, 100] (same values in both halves), ids
+@@ -366,17 +377,17 @@ std::pair<std::vector<float>, std::vector<float>> f5_dit_forward_cfg(
+             const int threads = dev.threads > 0 ? dev.threads : static_cast<int>(std::thread::hardware_concurrency());
+             core::set_backend_threads(model.backend, threads);
+         }
+-        if (is_cuda) {
++        if (kArena) {
+             // gallocr-only flow; constants first get PRIVATE buffers so the
+             // arena never aliases them (root cause of the noise regression)
+             const_stage_bind(cfg_staged, model.backend);
+             gnew->gallocr = ggml_gallocr_new(ggml_backend_get_default_buffer_type(model.backend));
+             if (gnew->gallocr == nullptr || !ggml_gallocr_reserve(gnew->gallocr, gnew->graph) ||
+                 !ggml_gallocr_alloc_graph(gnew->gallocr, gnew->graph)) {
+-                throw std::runtime_error("F5 DiT CUDA graph alloc failed");
++                throw std::runtime_error(is_cuda ? "F5 DiT CUDA graph alloc failed" : "F5 DiT CPU graph alloc failed");
+             }
+             if (cfg_staged != nullptr) {
+-                const_stage_upload(cfg_staged, is_cuda ? model.backend : nullptr);
++                const_stage_upload(cfg_staged, model.backend);
+                 const_stage_end(cfg_staged);
+             }
+             (void)0;
+@@ -427,7 +438,7 @@ std::pair<std::vector<float>, std::vector<float>> f5_dit_forward_cfg(
+                 th[128 + i] = std::cos(f);
+             }
+         }
+-        if (is_cuda) {
++        if (kArena) {
+             ggml_backend_tensor_set(g.x, xb.data(), 0, xb.size() * sizeof(float));
+             ggml_backend_tensor_set(g.cond, cb.data(), 0, cb.size() * sizeof(float));
+             ggml_backend_tensor_set(g.text_ids, ids.data(), 0, ids.size() * sizeof(int32_t));
+@@ -444,11 +455,11 @@ std::pair<std::vector<float>, std::vector<float>> f5_dit_forward_cfg(
+ 
+ 
+ 
+-    const auto status = is_cuda
++    const auto status = kArena
+         ? core::compute_backend_graph(model.backend, g.graph, nullptr, "f5_dit_cfg")
+         : f5_cpu_graph_compute(g.ctx, g.graph,
+               dev.threads > 0 ? dev.threads : static_cast<int>(std::thread::hardware_concurrency()));
+-    if (is_cuda) ggml_backend_synchronize(model.backend);
++    if (kArena) ggml_backend_synchronize(model.backend);
+     if (status != GGML_STATUS_SUCCESS) {
+         throw std::runtime_error("F5 DiT CFG graph compute failed");
+     }
+@@ -457,7 +468,7 @@ std::pair<std::vector<float>, std::vector<float>> f5_dit_forward_cfg(
+     const size_t half_floats = ggml_nelements(g.output) / 2;
+     out.first.resize(half_floats);
+     out.second.resize(half_floats);
+-    if (is_cuda) {
++    if (kArena) {
+         ggml_backend_tensor_get(g.output, out.first.data(), 0, half_floats * sizeof(float));
+         ggml_backend_tensor_get(g.output, out.second.data(), half_floats * sizeof(float), half_floats * sizeof(float));
+     } else {
+diff --git a/src/community_models/f5_tts/synthesize.cpp b/src/community_models/f5_tts/synthesize.cpp
+index 301a402..df89323 100644
+--- a/src/community_models/f5_tts/synthesize.cpp
++++ b/src/community_models/f5_tts/synthesize.cpp
+@@ -1061,9 +1061,16 @@ void trim_chunk_mel_silence(
+ // accounted for: 960 + 63 < 1024. The reference truncation and the text chunking
+ // both derive from this budget, so one clamp bounds all three. CUDA builds the
+ // graph into a no_alloc context and keeps the full range.
++//
++// The batched-CFG graph now runs from a backend arena on the CPU as well
++// (runtime.cpp), which reuses memory and has no such ceiling: the CPU takes
++// the budget it is given, as CUDA does. Its memory still grows with it (the
++// attention scores grow with its square), so the CPU default stays 960.
+ int frame_budget(const F5SynthesisRequest & request) {
+-    const int budget = request.frame_budget > 0 ? request.frame_budget : 2048;
+-    return request.use_cuda ? budget : std::min(budget, 960);
++    if (request.frame_budget > 0) {
++        return request.frame_budget;
++    }
++    return request.use_cuda ? 2048 : 960;
+ }
+ 
+ // One CFM pass for a single chunk: the original pipeline verbatim.
+@@ -1200,8 +1207,7 @@ F5SynthesisResult f5_synthesize(
+             "F5-TTS: reference audio is %.1fs (%d frames) — truncated to %d frames (half the "
+             "frame budget). The transcript tail will leak into the output; use a reference "
+             "shorter than %.1fs or raise the frame budget (session option f5_tts.frame_budget%s).\n",
+-            ref_frames / 93.75, ref_frames, kMaxRefFrames, kMaxRefFrames / 93.75,
+-            request.use_cuda ? "" : ", capped at 960 frames on CPU");
++            ref_frames / 93.75, ref_frames, kMaxRefFrames, kMaxRefFrames / 93.75, "");
+         std::vector<float> trimmed(static_cast<size_t>(kMaxRefFrames) * kNMel);
+         for (int t = 0; t < kMaxRefFrames; ++t) {
+             for (int m = 0; m < kNMel; ++m) {

@@ -1,0 +1,35 @@
+# The Haiku build of the add-on (f5_tts_haiku/): what tools/build_haiku.py
+# packs, and its tests. The other platforms' build is f5_tts_addon.py, frozen
+# by f5-tts-addon.spec in the release workflow, which does not use this file.
+
+[build-system]
+requires = ["setuptools>=64", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "subtitld-addon-f5-tts-haiku"
+version = "26.12.1"
+description = "Subtitld add-on, Haiku build: F5-TTS voice cloning through audio.cpp"
+readme = "README.md"
+license = { text = "MIT" }
+authors = [{ name = "Subtitld", email = "jbopen@gmail.com" }]
+requires-python = ">=3.10"
+
+# The model runs in audio.cpp, built by tools/build_native.py into
+# build/assets/ and loaded with ctypes; numpy is HaikuPorts' numpy_python3.14;
+# jieba and pypinyin (pure Python) ship in the Haiku archive's lib/
+# (haiku/requirements.txt); the download uses the standard library.
+dependencies = ["numpy", "jieba==0.42.1", "pypinyin==0.55.0"]
+
+[project.optional-dependencies]
+dev = ["pytest>=7.4"]
+
+[project.scripts]
+f5-tts-addon = "f5_tts_haiku.__main__:main"
+
+[tool.setuptools]
+packages = ["f5_tts_haiku"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+markers = ["weights: needs the model's weights and audio.cpp (built by tools/build_native.py)"]
