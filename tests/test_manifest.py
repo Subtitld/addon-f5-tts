@@ -42,7 +42,7 @@ def test_identity_and_version():
     assert re.search(r'^version = "([^"]+)"', pyproject, re.M).group(1) == __version__
     wrapper = (REPO / 'f5_tts_addon.py').read_text(encoding='utf-8')
     assert re.search(r"^VERSION = '([^']+)'", wrapper, re.M).group(1) == __version__
-    assert MANIFEST['version'] == __version__ == '26.12.1'
+    assert MANIFEST['version'] == __version__ == '26.12.2'
 
 
 def test_haiku_is_a_platform_on_haikuports_python_and_numpy():

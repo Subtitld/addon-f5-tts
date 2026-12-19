@@ -8,7 +8,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "subtitld-addon-f5-tts-haiku"
-version = "26.12.1"
+version = "26.12.2"
 description = "Subtitld add-on, Haiku build: F5-TTS voice cloning through audio.cpp"
 readme = "README.md"
 license = { text = "MIT" }

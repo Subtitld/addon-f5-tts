@@ -121,3 +121,11 @@ def test_the_longest_reference():
     assert engine.max_reference_seconds(960) == pytest.approx(5.12, abs=0.01)
     assert engine.max_reference_seconds(spec.FRAME_BUDGET) == engine.max_reference_seconds()
 
+
+def test_declared_reference_limit_fits():
+    # Subtitld cuts the clip to the voice's ref_max_seconds: it must fit whole.
+    from f5_tts_haiku import voices
+    [clone] = voices.voices()
+    assert clone['ref_max_seconds'] == voices.REF_MAX_SECONDS
+    assert 3.0 <= voices.REF_MAX_SECONDS <= engine.max_reference_seconds(spec.FRAME_BUDGET)
+
