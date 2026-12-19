@@ -16,10 +16,17 @@ ALIASES = ('f5-clone', 'f5-tts-clone')
 # The other platforms' voice, but for its name and needs: the reference is
 # shorter here (engine.max_reference_seconds()), and its transcript is
 # required, as Subtitld's other clone add-ons on audio.cpp declare it.
+# `ref_max_seconds` has Subtitld cut the speaker's clip to that length
+# (Subtitld/subtitld#125; older Subtitld ignores it and cuts up to 12 s).
+# 5 s is under engine.max_reference_seconds() at spec.FRAME_BUDGET
+# (5.12 s) before the silent ends are even cut off.
+REF_MAX_SECONDS = 5.0
+
 VOICES = [
     {'id': CLONE, 'language': '*',
      'display_name': 'Custom voice (clone from a reference of up to 5 seconds, with its transcript)',
-     'requires': ['voice_ref_audio', 'voice_ref_text'], 'clone': True},
+     'requires': ['voice_ref_audio', 'voice_ref_text'], 'clone': True,
+     'ref_max_seconds': REF_MAX_SECONDS},
 ]
 
 # What F5-TTS v1 Base was trained on, as on the other platforms. Each was

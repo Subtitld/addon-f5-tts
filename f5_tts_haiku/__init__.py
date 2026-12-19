@@ -10,6 +10,6 @@ package: F5-TTS v1 Base run by audio.cpp, on HaikuPorts' Python
 (`python -m f5_tts_haiku`), which is how it is tested.
 """
 
-__version__ = '26.12.1'
+__version__ = '26.12.2'
 ADDON_ID = 'f5-tts'
 PROTOCOL_VERSION = 1
